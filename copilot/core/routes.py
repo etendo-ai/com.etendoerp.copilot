@@ -28,6 +28,7 @@ from copilot.core.agent.langgraph_agent import LanggraphAgent
 from copilot.core.exceptions import CopilotException, UnsupportedAgent
 from copilot.core.local_history import ChatHistory, local_history_recorder
 from copilot.core.schemas import (
+    ExecuteToolSchema,
     GraphQuestionSchema,
     QuestionSchema,
     SplitterConfig,
@@ -44,6 +45,7 @@ from copilot.core.vectordb_utils import (
     get_vector_db_path,
     handle_zip_file,
     index_file,
+    release_unused_memory,
 )
 from fastapi import APIRouter, File, Form, Header, HTTPException, UploadFile
 from langchain_community.vectorstores import Chroma
@@ -396,6 +398,8 @@ def reset_vector_db(body: VectorDBInputSchema):
     except Exception as e:
         copilot_debug(f"Error resetting VectorDB: {e}")
         raise e
+    finally:
+        release_unused_memory()
     return {"answer": f"VectorDB marked for purge successfully. {total_marked} documents marked."}
 
 
@@ -500,6 +504,8 @@ def process_text_to_vector_db(
         message = f"Error processing to VectorDb: {e}"
         copilot_error(message)
         db_path = ""
+    finally:
+        release_unused_memory()
 
     return {"answer": message, "success": success, "db_path": db_path}
 
@@ -553,12 +559,49 @@ def purge_vectordb(body: VectorDBInputSchema):
     except Exception as e:
         copilot_debug(f"Error purging VectorDB: {e}")
         raise e
+    finally:
+        release_unused_memory()
     return {"answer": f"Documents marked for purge have been removed. Total purged: {total_purged}"}
 
 
 @core_router.get("/runningCheck")
 def running_check():
     return {"answer": "docker" if is_docker() else "pycharm"}
+
+
+@core_router.post("/executeTool")
+def execute_tool(body: ExecuteToolSchema):
+    """Invoke a registered tool directly, bypassing the agent layer.
+
+    Use this when the caller knows exactly which tool to run and wants to
+    skip the agent reasoning + response-formatting roundtrip (faster).
+
+    Files are uploaded via the existing `/attachFile` endpoint; the returned
+    path is then passed as one of the values inside `params` (e.g. `path`
+    for SimpleOcrTool).
+    """
+    params = dict(body.params or {})
+
+    tools = ToolLoader().load_configured_tools()
+    tool = next((t for t in tools if getattr(t, "name", None) == body.tool_name), None)
+    if tool is None:
+        raise HTTPException(status_code=404, detail=f"Tool not found: {body.tool_name}")
+
+    if body.agent_id:
+        tool.agent_id = body.agent_id
+
+    try:
+        # A tool that reports what its model call cost (SimpleOcrTool) hands it back next to the
+        # answer; Etendo records it as a usage event and strips it before answering the browser.
+        run_with_usage = getattr(tool, "run_with_usage", None)
+        if callable(run_with_usage):
+            result, usage = run_with_usage(params)
+        else:
+            result, usage = tool.run(params), None
+        return {"answer": result, **({"usage": usage} if usage else {})}
+    except Exception as e:
+        copilot_error(f"executeTool '{body.tool_name}' failed: {e}")
+        raise HTTPException(status_code=500, detail="Internal server error executing tool") from e
 
 
 @core_router.post("/attachFile")
