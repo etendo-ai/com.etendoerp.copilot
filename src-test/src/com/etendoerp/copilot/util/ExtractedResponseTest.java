@@ -16,75 +16,101 @@
  */
 package com.etendoerp.copilot.util;
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotNull;
-
+import org.codehaus.jettison.json.JSONException;
 import org.codehaus.jettison.json.JSONObject;
-import org.junit.Test;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Test;
 
 /**
  * Unit tests for {@link ExtractedResponse}.
  */
-public class ExtractedResponseTest {
+class ExtractedResponseTest {
 
-  /**
-   * Test constructor with all fields.
-   * @throws Exception if an error occurs
-   */
+  private static final String LIT_CONV1 = "conv1";
+
   @Test
-  public void testConstructorWithAllFields() throws Exception {
+  void testGetResponseAsJsonValidJson() throws JSONException {
+    String jsonStr = "{\"invoice_number\":\"123\",\"amount\":100}";
+    ExtractedResponse resp = new ExtractedResponse(jsonStr, LIT_CONV1, null);
+    JSONObject result = resp.getResponseAsJSON();
+    Assertions.assertNotNull(result);
+    Assertions.assertEquals("123", result.getString("invoice_number"));
+    Assertions.assertEquals(100, result.getInt("amount"));
+  }
+
+  @Test
+  void testGetResponseAsJsonNullResponse() {
+    ExtractedResponse resp = new ExtractedResponse(null, LIT_CONV1, null);
+    Assertions.assertNull(resp.getResponseAsJSON());
+  }
+
+  @Test
+  void testGetResponseAsJsonEmptyResponse() {
+    ExtractedResponse resp = new ExtractedResponse("", LIT_CONV1, null);
+    Assertions.assertNull(resp.getResponseAsJSON());
+  }
+
+  @Test
+  void testGetResponseAsJsonInvalidJson() {
+    ExtractedResponse resp = new ExtractedResponse("This is not JSON", LIT_CONV1, null);
+    Assertions.assertNull(resp.getResponseAsJSON());
+  }
+
+  @Test
+  void testGetResponseAsJsonNestedJson() throws JSONException {
+    String jsonStr = "{\"items\":[{\"name\":\"A\",\"qty\":1},{\"name\":\"B\",\"qty\":2}]}";
+    ExtractedResponse resp = new ExtractedResponse(jsonStr, LIT_CONV1, null);
+    JSONObject result = resp.getResponseAsJSON();
+    Assertions.assertNotNull(result);
+    Assertions.assertEquals(2, result.getJSONArray("items").length());
+  }
+
+  @Test
+  void testConstructorWithAllFields() throws JSONException {
     JSONObject meta = new JSONObject();
     meta.put("key", "value");
 
     ExtractedResponse resp = new ExtractedResponse("hello", "conv-123", meta);
 
-    assertEquals("hello", resp.getResponse());
-    assertEquals("conv-123", resp.getConversationId());
-    assertEquals(meta, resp.getMetadata());
+    Assertions.assertEquals("hello", resp.getResponse());
+    Assertions.assertEquals("conv-123", resp.getConversationId());
+    Assertions.assertEquals(meta, resp.getMetadata());
   }
 
-  /** Test constructor with null metadata creates empty json object. */
   @Test
-  public void testConstructorWithNullMetadataCreatesEmptyJsonObject() {
+  void testConstructorWithNullMetadataCreatesEmptyJsonObject() {
     ExtractedResponse resp = new ExtractedResponse("response", "conv-1", null);
 
-    assertNotNull(resp.getMetadata());
-    assertEquals(0, resp.getMetadata().length());
+    Assertions.assertNotNull(resp.getMetadata());
+    Assertions.assertEquals(0, resp.getMetadata().length());
   }
 
-  /** Test constructor with null response and conversation id. */
   @Test
-  public void testConstructorWithNullResponseAndConversationId() {
+  void testConstructorWithNullResponseAndConversationId() {
     ExtractedResponse resp = new ExtractedResponse(null, null, null);
 
-    assertEquals(null, resp.getResponse());
-    assertEquals(null, resp.getConversationId());
-    assertNotNull(resp.getMetadata());
+    Assertions.assertNull(resp.getResponse());
+    Assertions.assertNull(resp.getConversationId());
+    Assertions.assertNotNull(resp.getMetadata());
   }
 
-  /** Test get response returns exact value. */
   @Test
-  public void testGetResponseReturnsExactValue() {
+  void testGetResponseReturnsExactValue() {
     ExtractedResponse resp = new ExtractedResponse("test response", "id", new JSONObject());
-    assertEquals("test response", resp.getResponse());
+    Assertions.assertEquals("test response", resp.getResponse());
   }
 
-  /** Test get conversation id returns exact value. */
   @Test
-  public void testGetConversationIdReturnsExactValue() {
+  void testGetConversationIdReturnsExactValue() {
     ExtractedResponse resp = new ExtractedResponse("r", "my-conversation", new JSONObject());
-    assertEquals("my-conversation", resp.getConversationId());
+    Assertions.assertEquals("my-conversation", resp.getConversationId());
   }
 
-  /**
-   * Test get metadata returns provided object.
-   * @throws Exception if an error occurs
-   */
   @Test
-  public void testGetMetadataReturnsProvidedObject() throws Exception {
+  void testGetMetadataReturnsProvidedObject() throws JSONException {
     JSONObject meta = new JSONObject();
     meta.put("foo", "bar");
     ExtractedResponse resp = new ExtractedResponse("r", "c", meta);
-    assertEquals("bar", resp.getMetadata().getString("foo"));
+    Assertions.assertEquals("bar", resp.getMetadata().getString("foo"));
   }
 }
