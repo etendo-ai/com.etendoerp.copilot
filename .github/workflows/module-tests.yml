@@ -53,7 +53,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
-      OPENAI_API_KEY: testKey
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY || 'testKey' }}
       GOOGLE_API_KEY: '123'
       LANGCHAIN_TRACING_V2: 'FALSE'
       LANGCHAIN_PROJECT: TestFuncCop(Actions)
