@@ -11,9 +11,12 @@ import static com.etendoerp.copilot.util.OpenAIUtils.logIfDebug;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.PrintWriter;
+import java.net.http.HttpTimeoutException;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.TransferQueue;
 
@@ -51,6 +54,9 @@ public class RestService {
   private static final Logger log4j = LogManager.getLogger(RestService.class);
   static final Map<String, TransferQueue<String>> asyncRequests = new HashMap<>();
   public static final String CACHED_QUESTION = "cachedQuestion";
+  private static final String TOOL_NAME = "tool_name";
+  static final String EXECUTE_TOOL_TIMEOUT_PROPERTY = "copilot.executeTool.timeout.seconds";
+  static final long DEFAULT_EXECUTE_TOOL_TIMEOUT_SECONDS = 90;
 
   // Configuration for tracking specific endpoints
   private static final Set<String> TRACKED_GET_ENDPOINTS = Set.of(
@@ -321,17 +327,27 @@ public class RestService {
    * ({@code tool_name}, {@code params}, optional {@code agent_id}).
    * Bypasses the agent layer for faster tool execution when the caller
    * already knows which tool to run.
+   * <p>
+   * The wait for Copilot is limited (see {@link #executeToolTimeout(Properties)}); when it runs out
+   * the answer is 504.
+   * <p>
+   * follow-up: Make OCR extraction asynchronous or faster
    */
   private void handleExecuteTool(HttpServletRequest request, HttpServletResponse response)
       throws IOException, JSONException {
+    Duration timeout = null;
+    JSONObject jsonBody = null;
     try {
-      JSONObject jsonBody = RequestUtils.extractRequestBody(request);
+      jsonBody = RequestUtils.extractRequestBody(request);
       long start = System.currentTimeMillis();
+      Properties properties = OBPropertiesProvider.getInstance().getOpenbravoProperties();
+      timeout = executeToolTimeout(properties);
       java.net.http.HttpResponse<String> copilotResponse = CopilotUtils.getResponseFromCopilot(
-          OBPropertiesProvider.getInstance().getOpenbravoProperties(),
+          properties,
           "executeTool",
           jsonBody,
-          null);
+          null,
+          timeout);
       if (copilotResponse == null) {
         sendErrorResponse(response, HttpServletResponse.SC_BAD_GATEWAY,
             "No response from Copilot");
@@ -351,10 +367,56 @@ public class RestService {
       sendErrorResponse(response, HttpServletResponse.SC_BAD_REQUEST,
           "Invalid JSON body: " + e.getMessage());
     } catch (Exception e) {
+      if (isTimeout(e)) {
+        // follow-up: Cancel Copilot tool work when Etendo times out an executeTool request
+        log4j.warn("Copilot tool {} timed out after {} s",
+            jsonBody == null ? null : jsonBody.optString(TOOL_NAME, null),
+            timeout == null ? null : timeout.getSeconds());
+        sendErrorResponse(response, HttpServletResponse.SC_GATEWAY_TIMEOUT, "Copilot tool timed out");
+        return;
+      }
       log4j.error(e);
       sendErrorResponse(response, HttpServletResponse.SC_INTERNAL_SERVER_ERROR,
           "Error executing tool");
     }
+  }
+
+  /**
+   * The time {@code /executeTool} waits for Copilot: the property
+   * {@value #EXECUTE_TOOL_TIMEOUT_PROPERTY} in seconds, or 90 s when it is missing, blank, not a
+   * number or not positive.
+   */
+  static Duration executeToolTimeout(Properties properties) {
+    long seconds = DEFAULT_EXECUTE_TOOL_TIMEOUT_SECONDS;
+    String value = properties == null ? null : CopilotUtils.readPropertyWithLegacyCompatibility(properties,
+        EXECUTE_TOOL_TIMEOUT_PROPERTY, null);
+    if (StringUtils.isNotBlank(value)) {
+      try {
+        long parsed = Long.parseLong(value.trim());
+        if (parsed > 0) {
+          seconds = parsed;
+        } else {
+          log4j.warn("Invalid value for {}, using {} s", EXECUTE_TOOL_TIMEOUT_PROPERTY, seconds);
+        }
+      } catch (NumberFormatException e) {
+        log4j.warn("Invalid value for {}, using {} s", EXECUTE_TOOL_TIMEOUT_PROPERTY, seconds);
+      }
+    }
+    return Duration.ofSeconds(seconds);
+  }
+
+  /** Whether {@code t} or any of its causes is an {@link HttpTimeoutException}. */
+  static boolean isTimeout(Throwable t) {
+    for (int depth = 0; t != null && depth < 10; depth++) {
+      if (t instanceof HttpTimeoutException) {
+        return true;
+      }
+      if (t.getCause() == t) {
+        return false;
+      }
+      t = t.getCause();
+    }
+    return false;
   }
 
   /** Receives the usage a tool reported; see {@link CopilotToolUsageHookManager}. */
@@ -392,10 +454,10 @@ public class RestService {
     }
     answer.remove("usage");
     try {
-      sink.accept(request.optString("tool_name", null), request.optString("agent_id", null), usage,
+      sink.accept(request.optString(TOOL_NAME, null), request.optString("agent_id", null), usage,
           durationMs);
     } catch (Exception e) {
-      log4j.error("Could not record the usage of tool {}", request.optString("tool_name"), e);
+      log4j.error("Could not record the usage of tool {}", request.optString(TOOL_NAME), e);
     }
     return answer.toString();
   }

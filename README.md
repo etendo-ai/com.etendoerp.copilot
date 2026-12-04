@@ -37,6 +37,13 @@ Key environment variables to configure in your `.env` file:
 * `GOOGLE_API_KEY`: Google API key for Google AI models
 * `BASTIAN_URL`: URL for Bastian service integration
 
+Etendo property (`gradle.properties`):
+
+* `copilot.executeTool.timeout.seconds`: maximum time `POST /sws/copilot/executeTool` waits for the Copilot
+  service (default `90`). When it runs out Etendo answers `504` ("Copilot tool timed out"). It only applies to
+  `/executeTool`; other Copilot calls are not limited. The Copilot service is not told to stop the tool.
+  <!-- follow-up: Decide the slow-request threshold for /sws/copilot/executeTool -->
+
 # Backend Development
 
 ## Virtual environment
