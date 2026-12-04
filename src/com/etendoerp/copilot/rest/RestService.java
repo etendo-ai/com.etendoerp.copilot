@@ -54,6 +54,7 @@ public class RestService {
   private static final Logger log4j = LogManager.getLogger(RestService.class);
   static final Map<String, TransferQueue<String>> asyncRequests = new HashMap<>();
   public static final String CACHED_QUESTION = "cachedQuestion";
+  private static final String TOOL_NAME = "tool_name";
   static final String EXECUTE_TOOL_TIMEOUT_PROPERTY = "copilot.executeTool.timeout.seconds";
   static final long DEFAULT_EXECUTE_TOOL_TIMEOUT_SECONDS = 90;
 
@@ -369,7 +370,7 @@ public class RestService {
       if (isTimeout(e)) {
         // follow-up: Cancel Copilot tool work when Etendo times out an executeTool request
         log4j.warn("Copilot tool {} timed out after {} s",
-            jsonBody == null ? null : jsonBody.optString("tool_name", null),
+            jsonBody == null ? null : jsonBody.optString(TOOL_NAME, null),
             timeout == null ? null : timeout.getSeconds());
         sendErrorResponse(response, HttpServletResponse.SC_GATEWAY_TIMEOUT, "Copilot tool timed out");
         return;
@@ -394,6 +395,8 @@ public class RestService {
         long parsed = Long.parseLong(value.trim());
         if (parsed > 0) {
           seconds = parsed;
+        } else {
+          log4j.warn("Invalid value for {}, using {} s", EXECUTE_TOOL_TIMEOUT_PROPERTY, seconds);
         }
       } catch (NumberFormatException e) {
         log4j.warn("Invalid value for {}, using {} s", EXECUTE_TOOL_TIMEOUT_PROPERTY, seconds);
@@ -451,10 +454,10 @@ public class RestService {
     }
     answer.remove("usage");
     try {
-      sink.accept(request.optString("tool_name", null), request.optString("agent_id", null), usage,
+      sink.accept(request.optString(TOOL_NAME, null), request.optString("agent_id", null), usage,
           durationMs);
     } catch (Exception e) {
-      log4j.error("Could not record the usage of tool {}", request.optString("tool_name"), e);
+      log4j.error("Could not record the usage of tool {}", request.optString(TOOL_NAME), e);
     }
     return answer.toString();
   }

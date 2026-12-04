@@ -16,6 +16,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.nio.charset.MalformedInputException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -181,12 +182,12 @@ public class CopilotUtils {
    *     If an error occurs during the request or response handling, including a timeout.
    */
   public static HttpResponse<String> getResponseFromCopilot(Properties properties, String endpoint, JSONObject jsonBody,
-      File fileToSend, java.time.Duration timeout) {
+      File fileToSend, Duration timeout) {
 
     try {
       HttpClient.Builder clientBuilder = HttpClient.newBuilder();
       if (timeout != null) {
-        java.time.Duration connectTimeout = java.time.Duration.ofSeconds(10);
+        Duration connectTimeout = Duration.ofSeconds(10);
         clientBuilder.connectTimeout(timeout.compareTo(connectTimeout) < 0 ? timeout : connectTimeout);
       }
       HttpClient client = clientBuilder.build();

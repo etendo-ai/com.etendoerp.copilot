@@ -17,12 +17,12 @@
 package com.etendoerp.copilot.rest;
 
 import static com.etendoerp.copilot.rest.RestService.CACHED_QUESTION;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -413,7 +413,7 @@ public class RestServiceRoutingTest extends WeldBaseTest {
 
   // ============ /executeTool timeout tests ============
 
-  private void stubExecuteTool(org.mockito.MockedStatic.Verification call, Object result) throws Exception {
+  private void stubExecuteTool(MockedStatic.Verification call, Object result) throws Exception {
     when(mockRequest.getPathInfo()).thenReturn("/executeTool");
     mockedRequestUtils.when(() -> RequestUtils.extractRequestBody(mockRequest))
         .thenReturn(new JSONObject().put("tool_name", "SimpleOcrTool"));
