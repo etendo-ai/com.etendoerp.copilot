@@ -17,9 +17,12 @@
 package com.etendoerp.copilot.rest;
 
 import static com.etendoerp.copilot.rest.RestService.CACHED_QUESTION;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -32,6 +35,10 @@ import static org.mockito.Mockito.when;
 import java.io.BufferedReader;
 import java.io.PrintWriter;
 import java.io.StringReader;
+import java.net.http.HttpConnectTimeoutException;
+import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -44,9 +51,11 @@ import org.codehaus.jettison.json.JSONObject;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.MockitoAnnotations;
+import org.openbravo.base.exception.OBException;
 import org.openbravo.base.secureApp.VariablesSecureApp;
 import org.openbravo.base.weld.test.WeldBaseTest;
 import org.openbravo.client.kernel.RequestContext;
@@ -400,5 +409,89 @@ public class RestServiceRoutingTest extends WeldBaseTest {
 
     verify(mockResponse, times(1)).setStatus(HttpServletResponse.SC_BAD_REQUEST);
     verify(mockResponse, org.mockito.Mockito.atLeastOnce()).getWriter();
+  }
+
+  // ============ /executeTool timeout tests ============
+
+  private void stubExecuteTool(MockedStatic.Verification call, Object result) throws Exception {
+    when(mockRequest.getPathInfo()).thenReturn("/executeTool");
+    mockedRequestUtils.when(() -> RequestUtils.extractRequestBody(mockRequest))
+        .thenReturn(new JSONObject().put("tool_name", "SimpleOcrTool"));
+    if (result instanceof Throwable) {
+      mockedCopilotUtils.when(call).thenThrow((Throwable) result);
+    } else {
+      mockedCopilotUtils.when(call).thenReturn(result);
+    }
+  }
+
+  private static HttpResponse<String> executeToolCall() {
+    return CopilotUtils.getResponseFromCopilot(any(), eq("executeTool"), any(JSONObject.class), isNull(),
+        any(Duration.class));
+  }
+
+  /** A timeout from Copilot is answered with 504. */
+  @Test
+  public void executeToolTimeoutAnswers504() throws Exception {
+    stubExecuteTool(RestServiceRoutingTest::executeToolCall, new OBException(new HttpTimeoutException("timeout")));
+
+    restService.doPost(mockRequest, mockResponse);
+
+    verify(mockResponse, times(1)).setStatus(HttpServletResponse.SC_GATEWAY_TIMEOUT);
+    ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+    verify(mockWriter).write(body.capture());
+    assertTrue(body.getValue().contains("Copilot tool timed out"));
+  }
+
+  /** A connect timeout is also answered with 504. */
+  @Test
+  public void executeToolConnectTimeoutAnswers504() throws Exception {
+    stubExecuteTool(RestServiceRoutingTest::executeToolCall,
+        new OBException(new HttpConnectTimeoutException("connect timeout")));
+
+    restService.doPost(mockRequest, mockResponse);
+
+    verify(mockResponse, times(1)).setStatus(HttpServletResponse.SC_GATEWAY_TIMEOUT);
+  }
+
+  /** Any other failure is still a 500. */
+  @Test
+  public void executeToolOtherErrorStillAnswers500() throws Exception {
+    stubExecuteTool(RestServiceRoutingTest::executeToolCall, new OBException(new RuntimeException("boom")));
+
+    restService.doPost(mockRequest, mockResponse);
+
+    verify(mockResponse, times(1)).setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+    ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+    verify(mockWriter).write(body.capture());
+    assertTrue(body.getValue().contains("Error executing tool"));
+  }
+
+  /** No response from Copilot is still a 502. */
+  @Test
+  public void executeToolNullResponseStillAnswers502() throws Exception {
+    stubExecuteTool(RestServiceRoutingTest::executeToolCall, null);
+
+    restService.doPost(mockRequest, mockResponse);
+
+    verify(mockResponse, times(1)).setStatus(HttpServletResponse.SC_BAD_GATEWAY);
+  }
+
+  /** A good answer is passed through, and the default 55 s limit is handed to Copilot. */
+  @Test
+  public void executeToolPassesTheDefaultTimeout() throws Exception {
+    @SuppressWarnings("unchecked")
+    HttpResponse<String> copilotResponse = mock(HttpResponse.class);
+    when(copilotResponse.statusCode()).thenReturn(200);
+    when(copilotResponse.body()).thenReturn("{\"answer\":\"x\"}");
+    stubExecuteTool(RestServiceRoutingTest::executeToolCall, copilotResponse);
+
+    restService.doPost(mockRequest, mockResponse);
+
+    ArgumentCaptor<Duration> timeout = ArgumentCaptor.forClass(Duration.class);
+    mockedCopilotUtils.verify(() -> CopilotUtils.getResponseFromCopilot(any(), eq("executeTool"),
+        any(JSONObject.class), isNull(), timeout.capture()));
+    assertEquals(Duration.ofSeconds(55), timeout.getValue());
+    verify(mockResponse, times(1)).setStatus(200);
+    verify(mockWriter).write("{\"answer\":\"x\"}");
   }
 }
