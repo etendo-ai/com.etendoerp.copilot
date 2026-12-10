@@ -37,6 +37,16 @@ Key environment variables to configure in your `.env` file:
 * `GOOGLE_API_KEY`: Google API key for Google AI models
 * `BASTIAN_URL`: URL for Bastian service integration
 
+Etendo property (`Openbravo.properties`):
+
+* `copilot.executeTool.timeout.seconds`: maximum time `POST /sws/copilot/executeTool` waits for the Copilot
+  service (default `55`, below the usual 60 s proxy idle timeout so the user gets Etendo's answer). When it
+  runs out Etendo answers `504` ("Copilot tool timed out"). It only applies to `/executeTool`; other Copilot
+  calls are not limited. The Copilot service is not told to stop the tool (ETP-6605).
+  Etendo reads the value from `config/Openbravo.properties`: add it to `gradle.properties` and run
+  `./gradlew setup` (or edit `Openbravo.properties` directly), then restart Tomcat, because the properties
+  are read once at startup.
+
 # Backend Development
 
 ## Virtual environment

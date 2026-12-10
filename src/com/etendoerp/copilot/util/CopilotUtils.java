@@ -19,6 +19,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.MalformedInputException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -157,9 +158,39 @@ public class CopilotUtils {
    */
   public static HttpResponse<String> getResponseFromCopilot(Properties properties, String endpoint, JSONObject jsonBody,
       File fileToSend) {
+    return getResponseFromCopilot(properties, endpoint, jsonBody, fileToSend, null);
+  }
+
+  /**
+   * Same as {@link #getResponseFromCopilot(Properties, String, JSONObject, File)} but, when
+   * {@code timeout} is not null, the request gives up after that time (and the connection after the
+   * shorter of 10 seconds and {@code timeout}). The failure is an {@link OBException} whose cause is a
+   * {@link java.net.http.HttpTimeoutException}. With a null timeout the call waits without limit.
+   *
+   * @param properties
+   *     The {@link Properties} object containing configuration values.
+   * @param endpoint
+   *     The endpoint of the Copilot service.
+   * @param jsonBody
+   *     The JSON payload.
+   * @param fileToSend
+   *     An optional file to send as multipart form-data.
+   * @param timeout
+   *     Maximum time to wait for the answer, or null for no limit.
+   * @return The response from the Copilot service.
+   * @throws OBException
+   *     If an error occurs during the request or response handling, including a timeout.
+   */
+  public static HttpResponse<String> getResponseFromCopilot(Properties properties, String endpoint, JSONObject jsonBody,
+      File fileToSend, Duration timeout) {
 
     try {
-      HttpClient client = HttpClient.newBuilder().build();
+      HttpClient.Builder clientBuilder = HttpClient.newBuilder();
+      if (timeout != null) {
+        Duration connectTimeout = Duration.ofSeconds(10);
+        clientBuilder.connectTimeout(timeout.compareTo(connectTimeout) < 0 ? timeout : connectTimeout);
+      }
+      HttpClient client = clientBuilder.build();
       String copilotPort = readPropertyWithLegacyCompatibility(properties, COPILOT_PORT, "5005");
       String copilotHost = readPropertyWithLegacyCompatibility(properties, COPILOT_HOST, "localhost");
 
@@ -174,11 +205,14 @@ public class CopilotUtils {
         contentType = "application/json;charset=UTF-8";
       }
 
-      HttpRequest copilotRequest = HttpRequest.newBuilder().uri(
+      HttpRequest.Builder requestBuilder = HttpRequest.newBuilder().uri(
           new URI(String.format("http://%s:%s/%s", copilotHost, copilotPort, endpoint))).header("Content-Type",
-          contentType).version(HttpClient.Version.HTTP_1_1).POST(requestBodyPublisher).build();
+          contentType).version(HttpClient.Version.HTTP_1_1).POST(requestBodyPublisher);
+      if (timeout != null) {
+        requestBuilder.timeout(timeout);
+      }
 
-      return client.send(copilotRequest, HttpResponse.BodyHandlers.ofString());
+      return client.send(requestBuilder.build(), HttpResponse.BodyHandlers.ofString());
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       throw new OBException(e);

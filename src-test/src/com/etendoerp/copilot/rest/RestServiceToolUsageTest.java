@@ -3,12 +3,18 @@ package com.etendoerp.copilot.rest;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
 
+import java.io.IOException;
+import java.net.http.HttpTimeoutException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Properties;
 
 import org.codehaus.jettison.json.JSONObject;
 import org.junit.Test;
+import org.openbravo.base.exception.OBException;
 
 /**
  * {@code /executeTool} hands the usage a tool reported (what its model call cost) to the usage hooks
@@ -78,5 +84,28 @@ public class RestServiceToolUsageTest {
 
     assertEquals("x", new JSONObject(answer).getString("answer"));
     assertNull(new JSONObject(answer).optJSONObject("usage"));
+  }
+
+  /** The /executeTool limit is 55 s unless a positive number of seconds is configured. */
+  @Test
+  public void executeToolTimeoutDefaultsTo55SecondsAndIsConfigurable() {
+    assertEquals(Duration.ofSeconds(55), RestService.executeToolTimeout(new Properties()));
+    for (String bad : new String[] { "abc", "0", "-5", " " }) {
+      Properties p = new Properties();
+      p.setProperty(RestService.EXECUTE_TOOL_TIMEOUT_PROPERTY, bad);
+      assertEquals(bad, Duration.ofSeconds(55), RestService.executeToolTimeout(p));
+    }
+    Properties p = new Properties();
+    p.setProperty(RestService.EXECUTE_TOOL_TIMEOUT_PROPERTY, "30");
+    assertEquals(Duration.ofSeconds(30), RestService.executeToolTimeout(p));
+  }
+
+  /** A timeout is found through the causes; other errors and null are not timeouts. */
+  @Test
+  public void isTimeoutLooksThroughTheCauses() {
+    assertTrue(RestService.isTimeout(new OBException(new HttpTimeoutException("t"))));
+    assertTrue(RestService.isTimeout(new OBException(new RuntimeException(new HttpTimeoutException("t")))));
+    assertFalse(RestService.isTimeout(new OBException(new IOException("x"))));
+    assertFalse(RestService.isTimeout(null));
   }
 }
