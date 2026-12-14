@@ -324,10 +324,55 @@ public class CopilotSyncStartupTest extends WeldBaseTest {
     verify(syncAssistant).doExecute(any(), anyString());
   }
 
+  @Test
+  public void testExecuteSync_SkipsWhenSessionInfoNeverInitialized() throws Exception {
+    setupPendingApp();
+    mockedSessionInfo.when(SessionInfo::isInitialized).thenReturn(false);
+    startup.sessionInitWaitTimeoutMs = 200L;
+
+    startup.initialize();
+
+    verify(syncAssistant, never()).doExecute(any(), any());
+    verify(obDal, never()).flush();
+    verify(obDal, never()).commitAndClose();
+    verify(obDal, never()).rollbackAndClose();
+    verify(obDal, never()).get(eq(CopilotApp.class), anyString());
+    verify(session, never()).createQuery(anyString(), eq(Role.class));
+    mockedOBContext.verify(OBContext::setAdminMode, times(1));
+    mockedOBContext.verify(OBContext::restorePreviousMode, times(1));
+  }
+
+  @Test
+  public void testExecuteSync_SkipsWhenInterruptedWhileWaitingForSessionInfo() throws Exception {
+    setupPendingApp();
+    mockedSessionInfo.when(SessionInfo::isInitialized).thenReturn(false);
+
+    try {
+      Thread.currentThread().interrupt();
+      startup.initialize();
+      org.junit.Assert.assertTrue("Interrupt flag must be restored", Thread.currentThread().isInterrupted());
+    } finally {
+      Thread.interrupted(); // always clear the flag so later tests are not affected
+    }
+
+    verify(syncAssistant, never()).doExecute(any(), any());
+    verify(obDal, never()).rollbackAndClose();
+    verify(obDal, never()).commitAndClose();
+    mockedOBContext.verify(OBContext::setAdminMode, times(1));
+    mockedOBContext.verify(OBContext::restorePreviousMode, times(1));
+  }
+
   /**
    * Subclass to override protected methods for testing
    */
   class TestableCopilotSyncStartup extends CopilotSyncStartup {
+    long sessionInitWaitTimeoutMs = 5_000L;
+
+    @Override
+    protected long getSessionInitWaitTimeoutMs() {
+      return sessionInitWaitTimeoutMs;
+    }
+
     @Override
     protected void runSyncThread(Runnable r) {
       // Run immediately in the same thread for testing

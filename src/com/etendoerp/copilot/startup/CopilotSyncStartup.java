@@ -13,6 +13,7 @@ import java.util.stream.Collectors;
 import javax.enterprise.context.ApplicationScoped;
 
 import org.apache.commons.lang3.StringUtils;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.codehaus.jettison.json.JSONArray;
@@ -49,7 +50,7 @@ public class CopilotSyncStartup implements ApplicationInitializer {
   private static final int MAX_RETRIES = 5;
   private static final long RETRY_DELAY_MS = 30_000L;
   private static final long PROGRESS_INTERVAL_MS = 60_000L;
-  private static final long SESSION_INIT_WAIT_TIMEOUT_MS = 60_000L;
+  private static final long SESSION_INIT_WAIT_TIMEOUT_MS = 600_000L;
   private static final long SESSION_INIT_POLL_MS = 100L;
   private static final String RECORD_IDS = "recordIds";
   private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder().build();
@@ -93,7 +94,7 @@ public class CopilotSyncStartup implements ApplicationInitializer {
       runSyncThread(() -> executeSync(content));
       log.info("CopilotSyncStartup: launched async synchronization in background for {} agents", appsToSync.size());
     } catch (Exception e) {
-      log.error("Error while running CopilotSyncStartup", e);
+      log.error("Error while running CopilotSyncStartup: {}", ExceptionUtils.getRootCauseMessage(e), e);
     } finally {
       OBContext.restorePreviousMode();
     }
@@ -105,13 +106,25 @@ public class CopilotSyncStartup implements ApplicationInitializer {
   }
 
   private void executeSync(JSONObject content) {
+    // Wait until SessionListener has called SessionInfo.setAuditActive(...). Until then,
+    // ConnectionInitializerInterceptor skips creating the per-connection AD_CONTEXT_INFO
+    // temp table; borrowing a connection now and holding it across the sync would later
+    // fail in saveContextInfoIntoDB with "relation ad_context_info does not exist".
+    // The gate must stay before any DAL access (setAdminMode, createSyncAssistant, ...).
+    try {
+      if (!waitForSessionInfoInitialized()) {
+        log.warn("SessionInfo not initialized after {} ms; skipping Copilot startup sync to avoid using a DB "
+            + "connection without audit context. Agents remain pending and will sync on next startup or manually.",
+            getSessionInitWaitTimeoutMs());
+        return;
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      log.warn("Interrupted while waiting for SessionInfo initialization; skipping Copilot startup sync");
+      return;
+    }
     SyncAssistant assistant = createSyncAssistant();
     try {
-      // Wait until SessionListener has called SessionInfo.setAuditActive(...). Until then,
-      // ConnectionInitializerInterceptor skips creating the per-connection AD_CONTEXT_INFO
-      // temp table; borrowing a connection now and holding it across the sync would later
-      // fail in saveContextInfoIntoDB with "relation ad_context_info does not exist".
-      waitForSessionInfoInitialized();
       OBContext.setAdminMode();
       ensureClientAdminRoleAccess(content);
       waitForCopilotService();
@@ -123,7 +136,7 @@ public class CopilotSyncStartup implements ApplicationInitializer {
       log.error("Sync thread interrupted during startup", e);
       rollbackQuietly();
     } catch (Exception e) {
-      log.error("Error executing SyncAssistant during startup", e);
+      log.error("Error executing SyncAssistant during startup: {}", ExceptionUtils.getRootCauseMessage(e), e);
       rollbackQuietly();
     } finally {
       OBContext.restorePreviousMode();
@@ -237,20 +250,31 @@ public class CopilotSyncStartup implements ApplicationInitializer {
     log.info("Copilot startup: marked {} agents as synchronized", ids.length());
   }
 
-  private void waitForSessionInfoInitialized() throws InterruptedException {
+  protected long getSessionInitWaitTimeoutMs() {
+    return SESSION_INIT_WAIT_TIMEOUT_MS;
+  }
+
+  private boolean waitForSessionInfoInitialized() throws InterruptedException {
     if (SessionInfo.isInitialized()) {
-      return;
+      return true;
     }
-    long deadline = System.currentTimeMillis() + SESSION_INIT_WAIT_TIMEOUT_MS;
+    long start = System.currentTimeMillis();
+    long deadline = start + getSessionInitWaitTimeoutMs();
+    long nextProgress = start + PROGRESS_INTERVAL_MS;
     while (!SessionInfo.isInitialized()) {
-      if (System.currentTimeMillis() > deadline) {
-        log.warn("Timed out waiting for SessionInfo initialization after {} ms; proceeding anyway",
-            SESSION_INIT_WAIT_TIMEOUT_MS);
-        return;
+      long now = System.currentTimeMillis();
+      if (now > deadline) {
+        return false;
+      }
+      if (now >= nextProgress) {
+        log.info("Still waiting for SessionInfo initialization before Copilot startup sync ({} s elapsed)",
+            (now - start) / 1000);
+        nextProgress += PROGRESS_INTERVAL_MS;
       }
       Thread.sleep(SESSION_INIT_POLL_MS);
     }
     log.info("SessionInfo initialized; CopilotSyncStartup proceeding");
+    return true;
   }
 
   private void waitForCopilotService() throws InterruptedException {
